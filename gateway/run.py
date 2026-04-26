@@ -3673,11 +3673,31 @@ class GatewayRunner:
                     target = qcmd.get("target", "").strip()
                     if target:
                         target = target if target.startswith("/") else f"/{target}"
-                        target_command = target.lstrip("/")
                         user_args = event.get_command_args().strip()
+                        # Re-dispatch through _handle_message so the alias
+                        # target is processed by the canonical command
+                        # dispatcher above (e.g. /model, /reset).  Mirrors
+                        # the CLI path in cli.py which calls
+                        # self.process_command(aliased_command).  The
+                        # previous "fall through" only reached the plugin
+                        # / skill / unknown-command checks below — which
+                        # cannot handle built-in commands — so aliases to
+                        # built-ins surfaced as "Unknown command".
                         event.text = f"{target} {user_args}".strip()
-                        command = target_command
-                        # Fall through to normal command dispatch below
+                        # Guard against alias loops (e.g. /foo -> /foo or
+                        # mutually-recursive aliases).
+                        depth = getattr(self, "_alias_dispatch_depth", 0) + 1
+                        if depth > 5:
+                            self._alias_dispatch_depth = 0
+                            return (
+                                f"Quick command alias chain too deep "
+                                f"(>5) starting at /{command}."
+                            )
+                        self._alias_dispatch_depth = depth
+                        try:
+                            return await self._handle_message(event)
+                        finally:
+                            self._alias_dispatch_depth = depth - 1
                     else:
                         return f"Quick command '/{command}' has no target defined."
                 else:
